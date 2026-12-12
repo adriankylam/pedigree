@@ -39,16 +39,16 @@ export const MIGRATIONS = [
     // Records deleted, so other browsers drop them on their next sync.
     `CREATE TABLE IF NOT EXISTS gone (tree TEXT NOT NULL, xref TEXT NOT NULL, rev INTEGER NOT NULL, PRIMARY KEY (tree, xref))`,
     `CREATE INDEX IF NOT EXISTS gone_rev ON gone(tree, rev)`,
-    // People who can sign in. The owner (ALLOWED_EMAIL) is always an admin.
+    // Who may sign in and their roles live in Collar (src/lib/collar.js). Here: each person's
+    // own settings (display name, notification choices), made on first sign-in.
     `CREATE TABLE IF NOT EXISTS users (
-      email TEXT PRIMARY KEY, name TEXT NOT NULL DEFAULT '', admin INTEGER NOT NULL DEFAULT 0,
-      paused INTEGER NOT NULL DEFAULT 0, prefs TEXT NOT NULL DEFAULT '{}',
+      email TEXT PRIMARY KEY, name TEXT NOT NULL DEFAULT '', prefs TEXT NOT NULL DEFAULT '{}',
       created_at INTEGER NOT NULL, last_seen INTEGER)`,
-    // Who can open which tree, and as what (src/roles.js). person = their own record in the
-    // tree; steps = how far from them they may see living relatives (0 = no limit);
-    // trusted = an editor whose changes go live without review.
+    // Pedigree's own extras for a person in a tree (their role is in Collar): person = their
+    // own record in the tree; steps = how far from them they may see living relatives
+    // (0 = no limit); trusted = an editor whose changes go live without review.
     `CREATE TABLE IF NOT EXISTS members (
-      tree TEXT NOT NULL, email TEXT NOT NULL, role TEXT NOT NULL, person TEXT,
+      tree TEXT NOT NULL, email TEXT NOT NULL, person TEXT,
       steps INTEGER NOT NULL DEFAULT 0, trusted INTEGER NOT NULL DEFAULT 0,
       added_by TEXT, added_at INTEGER NOT NULL, PRIMARY KEY (tree, email))`,
     `CREATE INDEX IF NOT EXISTS members_email ON members(email)`,
@@ -94,11 +94,6 @@ export const MIGRATIONS = [
       UPDATE trees SET media_bytes = media_bytes - old.size WHERE id = old.tree; END`,
     `CREATE TRIGGER IF NOT EXISTS media_au AFTER UPDATE OF size ON media BEGIN
       UPDATE trees SET media_bytes = media_bytes - old.size + new.size WHERE id = new.tree; END`,
-    // Phone apps: one token per device, only its hash kept.
-    `CREATE TABLE IF NOT EXISTS devices (
-      id TEXT PRIMARY KEY, email TEXT NOT NULL, name TEXT NOT NULL, hash TEXT NOT NULL UNIQUE,
-      created_at INTEGER NOT NULL, last_used_at INTEGER)`,
-    `CREATE INDEX IF NOT EXISTS devices_email ON devices(email)`,
     `INSERT OR IGNORE INTO meta (key, value) VALUES ('installed_at', CAST(strftime('%s', 'now') AS INTEGER) * 1000)`,
   ],
 ];

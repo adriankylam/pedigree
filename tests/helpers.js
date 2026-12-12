@@ -2,6 +2,8 @@ import { FakeD1 } from './d1.js';
 import { resetSchemaCache } from '../src/db.js';
 import { clearGraphCache } from '../src/graph.js';
 import { handle } from '../src/worker.js';
+import { clearCollarCache } from '../src/lib/collar.js';
+import { fakeCollar } from './fake-collar.js';
 import { readFileSync } from 'node:fs';
 import { splitRecords } from '../public/assets/gedcom.js';
 
@@ -26,7 +28,8 @@ export function fakeR2() {
 export function freshEnv(extra = {}) {
   resetSchemaCache();
   clearGraphCache();
-  return { DB: new FakeD1(), FILES: fakeR2(), ASSETS: { fetch: async () => new Response('asset') }, DEV_EMAIL: 'owner@example.com', ...extra };
+  clearCollarCache();
+  return { DB: new FakeD1(), FILES: fakeR2(), COLLAR: fakeCollar(), ASSETS: { fetch: async () => new Response('asset') }, DEV_EMAIL: 'owner@example.com', ...extra };
 }
 
 // Calls the Worker from localhost as `as` (default: the owner).

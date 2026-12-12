@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { freshEnv, client, sampleTree } from './helpers.js';
+import { clearCollarCache } from '../src/lib/collar.js';
 
 const byX = (records) => Object.fromEntries(records.map((r) => [r.xref, r]));
 
@@ -30,7 +31,9 @@ test('strangers and paused people are turned away', async () => {
   assert.equal(r.status, 403);
   assert.equal(r.data.code, 'not_invited');
   await invite(env, t, 'aunt@example.com', 'member');
-  await client(env)('PATCH', '/api/v1/users/aunt@example.com', { paused: true });
+  assert.equal((await client(env, 'aunt@example.com')('GET', '/api/v1/me')).status, 200);
+  env.COLLAR.pause('aunt@example.com'); // done in Kennel's People tab
+  clearCollarCache();
   assert.equal((await client(env, 'aunt@example.com')('GET', '/api/v1/me')).status, 403);
   // A tree you're not in looks like it doesn't exist.
   const t2 = (await client(env)('POST', '/api/v1/trees', { name: 'Other side' })).data.id;
@@ -217,3 +220,51 @@ test('writes need the page header', async () => {
   const r = await client(env)('POST', '/api/v1/trees', { name: 'x' }, { 'x-pedigree': '0' });
   assert.equal(r.status, 403);
 });
+
+test('roles come from Collar: invite, change, remove, every-tree roles, phones', async () => {
+  const env = freshEnv();
+  const t = await sampleTree(env);
+  const api = client(env);
+  await invite(env, t, 'ed@example.com', 'editor', { person: 'I6', steps: 2, trusted: true });
+  assert.equal(env.COLLAR.grants.find((g) => g.scope === t && g.role === 'editor').userId, env.COLLAR.users.get('ed@example.com').userId);
+  let list = (await api('GET', `/api/v1/trees/${t}/members`)).data.members;
+  const ed = list.find((m) => m.email === 'ed@example.com');
+  assert.deepEqual([ed.role, ed.person, ed.steps, ed.trusted], ['editor', 'I6', 2, true]);
+  assert.ok(list.find((m) => m.email === 'owner@example.com' && m.role === 'manager'));
+  const me = (await client(env, 'ed@example.com')('GET', '/api/v1/me')).data;
+  assert.deepEqual([me.trees.length, me.trees[0].role, me.trees[0].person, me.trees[0].trusted], [1, 'editor', 'I6', true]);
+  // Change the role here: Collar changes.
+  assert.equal((await api('PATCH', `/api/v1/trees/${t}/members/ed@example.com`, { role: 'viewer' })).status, 200);
+  assert.equal(env.COLLAR.grants.find((g) => g.scope === t).role, 'viewer');
+  clearCollarCache();
+  assert.equal((await client(env, 'ed@example.com')('GET', '/api/v1/me')).data.trees[0].role, 'viewer');
+  // A role in every tree (given in Kennel) opens every tree and can't be changed here.
+  const t2 = (await api('POST', '/api/v1/trees', { name: 'Other side' })).data.id;
+  await env.COLLAR.invite({ email: 'rev@example.com', scope: '*', role: 'reviewer' });
+  const rev = (await client(env, 'rev@example.com')('GET', '/api/v1/me')).data;
+  assert.deepEqual(rev.trees.map((x) => x.role), ['reviewer', 'reviewer']);
+  assert.equal((await api('DELETE', `/api/v1/trees/${t2}/members/rev@example.com`)).status, 409);
+  // Phones: a Collar token opens /api/app as that person; removing it closes it.
+  const dev = await client(env, 'ed@example.com')('POST', '/api/v1/devices', { name: 'Test phone' });
+  assert.equal(dev.status, 201);
+  assert.match(dev.data.pair, /^pedigree:\/\/pair\?server=/);
+  const viaApp = (path) => handleApp(env, path, dev.data.token);
+  assert.equal((await viaApp('/api/app/v1/me')).status, 200);
+  assert.equal((await viaApp(`/api/app/v1/trees/${t}/members`)).status, 404);
+  const devs = (await client(env, 'ed@example.com')('GET', '/api/v1/devices')).data.devices;
+  assert.equal(devs[0].name, 'Test phone');
+  await client(env, 'ed@example.com')('DELETE', `/api/v1/devices/${devs[0].id}`);
+  assert.equal((await viaApp('/api/app/v1/me')).status, 401);
+  // Removing from the tree takes the Collar role away.
+  assert.equal((await api('DELETE', `/api/v1/trees/${t}/members/ed@example.com`)).status, 200);
+  clearCollarCache();
+  assert.equal((await client(env, 'ed@example.com')('GET', '/api/v1/me')).status, 403);
+  // No Collar binding: closed.
+  delete env.COLLAR;
+  assert.equal((await api('GET', '/api/v1/me')).status, 503);
+});
+
+async function handleApp(env, path, token) {
+  const { handle } = await import('../src/worker.js');
+  return handle(new Request(`http://localhost${path}`, { headers: { authorization: `Bearer ${token}` } }), env, { waitUntil: (p) => p });
+}

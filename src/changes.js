@@ -12,7 +12,7 @@ import { columns, pointers } from './records.js';
 import { PREFIX } from '../public/assets/gedcom.js';
 import { getGraph } from './graph.js';
 import { visibility, redact, can, treeSettings } from './privacy.js';
-import { rank } from './roles.js';
+import { rank, emailsWith } from './roles.js';
 import { notify } from './inbox.js';
 
 export const MAX_OPS = 100;
@@ -160,10 +160,7 @@ async function lastSetId(env) {
   return r ? r.id : null;
 }
 
-async function reviewers(env, tree) {
-  const { results } = await env.DB.prepare("SELECT email FROM members WHERE tree = ? AND role IN ('reviewer', 'manager') LIMIT 50").bind(tree).all();
-  return [...results.map((r) => r.email), ...await admins(env)];
-}
+const reviewers = (env, tree) => emailsWith(env, tree, 'reviewer');
 
 const clean = (s, n) => String(s || '').trim().slice(0, n);
 
@@ -253,15 +250,6 @@ export const changeRoutes = {
   'POST /api/v1/trees/:t/changes/:id/withdraw': async (req, env, ctx, p) => review(req, env, ctx, p, 'withdraw'),
   'POST /api/v1/trees/:t/changes/:id/undo': async (req, env, ctx, p) => review(req, env, ctx, p, 'undo'),
 };
-
-// The owner and admins manage every tree without a members row. (The users table is small.)
-export async function admins(env) {
-  const { results } = await env.DB.prepare('SELECT email FROM users WHERE admin = 1 LIMIT 20').all();
-  const out = results.map((r) => r.email);
-  const owner = String(env.ALLOWED_EMAIL || '').toLowerCase();
-  if (owner && !out.includes(owner)) out.push(owner);
-  return out;
-}
 
 export async function userNames(env, emails) {
   const list = [...new Set(emails.filter(Boolean))];

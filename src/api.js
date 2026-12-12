@@ -12,7 +12,7 @@ import { pushRoutes, vapidKeys } from './push.js';
 import { peopleRoutes } from './people.js';
 import { mediaRoutes } from './media.js';
 import { deviceRoutes } from './devices.js';
-import { ROLES, membership } from './roles.js';
+import { ROLES, membership, treeRole, treeIds } from './roles.js';
 
 const PAGE = 1000; // records per sync page
 
@@ -132,6 +132,9 @@ const treeRoutes = {
     if (clean(b.confirm, 80) !== ctx.tree.name) return error(400, 'confirm', 'Type the tree\'s name to delete it');
     const t = ctx.tree.id;
     await wipeTree(env, t);
+    // Take away the tree's roles in Collar (every-tree roles stay).
+    const ms = await env.COLLAR.listMembers(t);
+    if (ms.ok) for (const m of ms.members) await env.COLLAR.removeRole({ userId: m.userId, scope: t, by: ctx.user.userId });
     await env.DB.batch([
       env.DB.prepare('DELETE FROM members WHERE tree = ?').bind(t),
       env.DB.prepare('DELETE FROM comments WHERE tree = ?').bind(t),
@@ -238,14 +241,17 @@ const topRoutes = {
   'GET /api/v1/me': async (req, env, ctx) => {
     const u = ctx.user;
     let trees;
-    if (u.admin) {
-      const { results } = await env.DB.prepare('SELECT * FROM trees ORDER BY name LIMIT 50').all();
-      const { results: mine } = await env.DB.prepare('SELECT tree, person FROM members WHERE email = ?').bind(u.email).all();
-      trees = results.map((t) => treeOut(t, { role: 'manager', person: (mine.find((m) => m.tree === t.id) || {}).person || null, steps: 0, trusted: 1 }));
-    } else {
-      const { results } = await env.DB.prepare('SELECT t.*, m.role AS m_role, m.person AS m_person, m.steps AS m_steps, m.trusted AS m_trusted FROM members m JOIN trees t ON t.id = m.tree WHERE m.email = ? ORDER BY t.name LIMIT 50').bind(u.email).all();
-      trees = results.map((t) => treeOut(t, { role: t.m_role, person: t.m_person, steps: t.m_steps, trusted: t.m_trusted }));
-    }
+    const ids = treeIds(u);
+    let results = [];
+    if (ids === null) ({ results } = await env.DB.prepare('SELECT * FROM trees ORDER BY name LIMIT 50').all());
+    else if (ids.length) ({ results } = await env.DB.prepare(`SELECT * FROM trees WHERE id IN (${ids.slice(0, 50).map(() => '?').join(',')}) ORDER BY name`).bind(...ids.slice(0, 50)).all());
+    const { results: mine } = await env.DB.prepare('SELECT tree, person, steps, trusted FROM members WHERE email = ? LIMIT 100').bind(u.email).all();
+    const extra = Object.fromEntries(mine.map((m) => [m.tree, m]));
+    trees = results.map((t) => {
+      const role = treeRole(u, t.id);
+      const x = extra[t.id] || {};
+      return role && treeOut(t, { role, person: x.person || null, steps: role === 'manager' ? 0 : x.steps || 0, trusted: role === 'manager' || x.trusted ? 1 : 0 });
+    }).filter(Boolean);
     return json({ email: u.email, name: u.name, admin: u.admin, owner: u.owner, prefs: u.prefs, trees, unread: await unread(env, u.email), roles: ROLES });
   },
 
@@ -261,7 +267,8 @@ const topRoutes = {
       }
     }
     const name = b.name !== undefined ? clean(b.name, 80) : ctx.user.name;
-    await env.DB.prepare('UPDATE users SET name = ?, prefs = ? WHERE email = ?').bind(name, JSON.stringify(prefs), ctx.user.email).run();
+    await env.DB.prepare('INSERT INTO users (email, name, prefs, created_at) VALUES (?, ?, ?, ?) ON CONFLICT(email) DO UPDATE SET name = excluded.name, prefs = excluded.prefs')
+      .bind(ctx.user.email, name, JSON.stringify(prefs), Date.now()).run();
     return json({ ok: true });
   },
 
@@ -270,7 +277,7 @@ const topRoutes = {
     const b = await body(req) || {};
     if (!ctx.user.admin) return error(403, 'ask_manager', 'Ask a manager to link you to your own entry');
     const person = clean(b.person, 32) || null;
-    await env.DB.prepare(`INSERT INTO members (tree, email, role, person, added_by, added_at) VALUES (?, ?, 'manager', ?, ?, ?)
+    await env.DB.prepare(`INSERT INTO members (tree, email, person, added_by, added_at) VALUES (?, ?, ?, ?, ?)
       ON CONFLICT(tree, email) DO UPDATE SET person = excluded.person`).bind(ctx.tree.id, ctx.user.email, person, ctx.user.email, Date.now()).run();
     return json({ ok: true });
   },
@@ -291,7 +298,7 @@ const topRoutes = {
   // For Kennel (Access service token): totals only, nothing private.
   'GET /api/v1/health': async (req, env) => {
     const { results } = await env.DB.prepare('SELECT people, families, records, media_bytes, updated_at FROM trees LIMIT 50').all();
-    const users = await env.DB.prepare('SELECT COUNT(*) AS n FROM (SELECT 1 FROM users LIMIT 1000)').first();
+    const users = await env.DB.prepare('SELECT COUNT(*) AS n FROM (SELECT 1 FROM users LIMIT 1000)').first(); // people who have signed in
     const sum = (k) => results.reduce((n, r) => n + (r[k] || 0), 0);
     return json({ ok: true, trees: results.length, people: sum('people'), families: sum('families'), records: sum('records'),
       mediaBytes: sum('media_bytes'), users: users.n, updated: new Date(Math.max(0, ...results.map((r) => r.updated_at || 0))).toISOString() });

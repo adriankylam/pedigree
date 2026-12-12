@@ -29,6 +29,10 @@
     { "binding": "FILES", "bucket_name": "pedigree-files" }
   ],
   // Per-person API limit. Namespace ids are unique across Adrian's apps (47xx = Pedigree).
+  // Collar: who may sign in and their role in each tree (github.com/adriankylam/collar).
+  "services": [
+    { "binding": "COLLAR", "service": "collar", "entrypoint": "CollarApp", "props": { "app": "pedigree" } }
+  ],
   "ratelimits": [
     { "name": "API_LIMIT", "namespace_id": "4701", "simple": { "limit": 600, "period": 60 } }
   ],

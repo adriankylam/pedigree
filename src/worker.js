@@ -1,13 +1,14 @@
 // Pedigree Worker: /api/* only (everything else is static files from public/).
-//   /api/app/v1/*  the iPhone app: a per-device token (src/devices.js), then the same routes
-//   /api/v1/*      everything else: Access sign-in, then the person must be invited (users
-//                  table), rate limit, write guard, then src/api.js
+//   /api/app/v1/*  the iPhone app: a per-device token (src/devices.js, kept in Collar), then
+//                  the same routes
+//   /api/v1/*      everything else: Access sign-in, then the person must be invited to
+//                  Pedigree in Collar, rate limit, write guard, then src/api.js
 // No cron and no queues.
 
 import { error } from './lib/http.js';
 import { ensureSchema } from './db.js';
 import { makeApi } from './api.js';
-import { signedIn, loadUser, cleanEmail } from './roles.js';
+import { signedIn, loadUser, cleanEmail, CollarUnavailable } from './roles.js';
 import { deviceFromRequest } from './devices.js';
 
 const api = makeApi();
@@ -34,6 +35,12 @@ async function schemaOr500(env) {
     console.error('schema upgrade failed', err && err.stack || err);
     return error(500, 'db_upgrade_failed', `The database upgrade failed: ${String(err && err.message || err).slice(0, 300)}`);
   }
+}
+
+function collarDown(err) {
+  if (!(err instanceof CollarUnavailable)) throw err;
+  console.error('collar', err.message);
+  return error(503, 'collar_down', 'Sign-in checks are not answering. Try again in a minute.', { headers: { 'retry-after': '30' } });
 }
 
 async function limited(env, key) {
@@ -65,7 +72,9 @@ export async function handle(request, env, ctx, { apiImpl = api } = {}) {
   if (slow) return slow;
   const fail = await schemaOr500(env);
   if (fail) return fail;
-  const user = await loadUser(env, who.email, ctx);
+  if (!env.COLLAR) return error(503, 'not_set_up', 'The pedigree Worker has no COLLAR binding');
+  let user;
+  try { user = await loadUser(env, who.email, ctx); } catch (err) { return collarDown(err); }
   if (!user) return error(403, 'not_invited', `${who.email} hasn't been invited (or is paused). Ask whoever runs the family tree to add you.`);
   const res = await apiImpl(request, env, { ...ctx, user });
   return res || error(404, 'not_found', 'Not found');
@@ -75,14 +84,19 @@ const APP_PATH = /^\/api\/app(\/v1\/.*)$/;
 
 async function handleApp(request, env, ctx, url, apiImpl) {
   const m = APP_PATH.exec(url.pathname);
-  if (!m || m[1].startsWith('/v1/devices') || m[1].startsWith('/v1/users')) return error(404, 'not_found', 'Not found');
+  if (!m || m[1].startsWith('/v1/devices') || m[1].includes('/members')) return error(404, 'not_found', 'Not found');
   const fail = await schemaOr500(env);
   if (fail) return fail;
-  const device = await deviceFromRequest(request, env, ctx);
-  if (!device) return error(401, 'device_signin', 'This device is not linked (or was removed). Link it again from Settings on the web.');
-  const slow = await limited(env, `app:${device.id}`);
-  if (slow) return slow;
-  const user = await loadUser(env, device.email, ctx);
+  if (!env.COLLAR) return error(503, 'not_set_up', 'The pedigree Worker has no COLLAR binding');
+  let device;
+  let user;
+  try {
+    device = await deviceFromRequest(request, env);
+    if (!device) return error(401, 'device_signin', 'This device is not linked (or was removed). Link it again from Settings on the web.');
+    const slow = await limited(env, `app:${device.id}`);
+    if (slow) return slow;
+    user = await loadUser(env, device.email, ctx);
+  } catch (err) { return collarDown(err); }
   if (!user) return error(403, 'not_invited', 'Your access was removed or paused.');
   const write = !['GET', 'HEAD'].includes(request.method);
   const type = request.headers.get('content-type');
