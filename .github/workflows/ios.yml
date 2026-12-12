@@ -1,5 +1,3 @@
-# Not active yet: move to .github/workflows/ios.yml once the repo is public (free macOS minutes)
-# and Adrian turns Actions on for Pedigree.
 name: iOS app
 
 # Builds the iPhone app and runs its tests on a simulator, then (main only) signs it and sends

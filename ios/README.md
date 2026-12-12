@@ -24,7 +24,7 @@ cd ios && xcodegen generate     # makes Pedigree.xcodeproj
 xcodebuild test -project Pedigree.xcodeproj -scheme Pedigree -destination 'platform=iOS Simulator,name=iPhone 16'
 ```
 
-`ci/ios.yml` is the same build-and-TestFlight workflow as Dogear's. It goes into
-`.github/workflows/` once the repo is public and Actions are on. It needs the same four
-secrets as Dogear (`APPLE_TEAM_ID`, `ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_KEY_P8`) and an App
+`.github/workflows/ios.yml` builds and tests on every PR that touches `ios/` or `public/`
+(free macOS minutes: the repo is public), and after each merge to main signs and uploads to
+TestFlight. That needs the same four secrets as Dogear (`APPLE_TEAM_ID`, `ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_KEY_P8`) and an App
 Store Connect app record with the bundle id `com.adrianlam.pedigree`.
