@@ -76,8 +76,9 @@ enum Gedcom {
     static func splitName(_ value: String) -> (String, String) {
         let pieces = value.components(separatedBy: "/")
         if pieces.count >= 3 {
-            let given = (pieces[0] + " " + pieces[2...].joined(separator: " ")).trimmingCharacters(in: .whitespaces)
-            return (given.replacingOccurrences(of: "  ", with: " "), pieces[1].trimmingCharacters(in: .whitespaces))
+            let given = (pieces[0] + " " + pieces[2...].joined(separator: " "))
+                .split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
+            return (given, pieces[1].trimmingCharacters(in: .whitespaces))
         }
         return (value.trimmingCharacters(in: .whitespaces), "")
     }
