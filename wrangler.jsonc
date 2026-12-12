@@ -22,7 +22,7 @@
   // step with invitations) are set in the Cloudflare dashboard, never in this repo.
   "keep_vars": true,
   "d1_databases": [
-    { "binding": "DB", "database_name": "pedigree", "database_id": "00000000-0000-0000-0000-000000000000" }
+    { "binding": "DB", "database_name": "pedigree", "database_id": "54680ced-ed4d-437f-973c-88aff99ed267" }
   ],
   // Pictures and documents, plus the cached privacy graph (g/<tree>.json).
   "r2_buckets": [
